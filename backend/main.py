@@ -94,7 +94,13 @@ async def temp_seed_full():
 async def temp_seed_base():
     from seed import seed_data
     await seed_data()
-    return {"status": "Base data seeded (admin, plans, workout program)!"}
+    return {"status": "Base data seeded (admin, plans, workout programs)!"}
+
+@app.get("/seed-programs")
+async def temp_seed_programs():
+    from seed import seed_workout_programs
+    result = await seed_workout_programs()
+    return {"status": "ok", **result}
 
 @app.get("/seed-demo-members")
 async def temp_seed_demo():
