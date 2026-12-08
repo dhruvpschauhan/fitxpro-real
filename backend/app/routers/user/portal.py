@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel
@@ -162,23 +162,26 @@ class NutritionLogUpdate(BaseModel):
 
 @router.get("/nutrition-log/today", response_model=NutritionLogOut)
 async def get_today_nutrition_log(
+    log_date: Optional[date] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     from app.models.extra_models import UserNutritionLog
-    today = date.today()
+    target_date = log_date or date.today()
     result = await db.execute(
-        select(UserNutritionLog).where(
+        select(UserNutritionLog)
+        .where(
             UserNutritionLog.user_id == current_user.id,
-            UserNutritionLog.log_date == today
+            UserNutritionLog.log_date == target_date
         )
+        .order_by(UserNutritionLog.updated_at.desc())
     )
-    log = result.scalar_one_or_none()
+    log = result.scalars().first()
     if not log:
         # Return an empty shell, but don't create it in DB until they save
         return NutritionLogOut(
             id=uuid.uuid4(),
-            log_date=today,
+            log_date=target_date,
             logged_food=[],
             water_glasses=0
         )
@@ -187,22 +190,25 @@ async def get_today_nutrition_log(
 @router.put("/nutrition-log/today", response_model=NutritionLogOut)
 async def update_today_nutrition_log(
     body: NutritionLogUpdate,
+    log_date: Optional[date] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     from app.models.extra_models import UserNutritionLog
-    today = date.today()
+    target_date = log_date or date.today()
     result = await db.execute(
-        select(UserNutritionLog).where(
+        select(UserNutritionLog)
+        .where(
             UserNutritionLog.user_id == current_user.id,
-            UserNutritionLog.log_date == today
+            UserNutritionLog.log_date == target_date
         )
+        .order_by(UserNutritionLog.updated_at.desc())
     )
-    log = result.scalar_one_or_none()
+    log = result.scalars().first()
     if not log:
         log = UserNutritionLog(
             user_id=current_user.id,
-            log_date=today,
+            log_date=target_date,
             logged_food=body.logged_food,
             water_glasses=body.water_glasses
         )

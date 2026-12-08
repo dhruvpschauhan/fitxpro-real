@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
+import '../../auth/providers/auth_provider.dart';
 
 class BodyMetricEntry {
   final String id;
@@ -19,11 +20,17 @@ class BodyMetricEntry {
     this.createdAt,
   });
 
+  static double? _parseWeight(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) return raw.toDouble();
+    return double.tryParse(raw.toString());
+  }
+
   factory BodyMetricEntry.fromJson(Map<String, dynamic> json) {
     return BodyMetricEntry(
       id: json['id']?.toString() ?? '',
       logDate: json['log_date']?.toString() ?? '',
-      bodyWeightKg: (json['body_weight_kg'] as num?)?.toDouble(),
+      bodyWeightKg: _parseWeight(json['body_weight_kg']),
       goalType: json['goal_type']?.toString(),
       notes: json['notes']?.toString(),
       createdAt: json['created_at'] != null
@@ -73,6 +80,12 @@ final metricsRepositoryProvider = Provider<MetricsRepository>((ref) {
 class BodyMetricsNotifier extends AsyncNotifier<List<BodyMetricEntry>> {
   @override
   Future<List<BodyMetricEntry>> build() async {
+    final username = ref.watch(
+      authProvider.select((s) => s.isAuthenticated ? s.username : null),
+    );
+    if (username == null) {
+      return [];
+    }
     return ref.read(metricsRepositoryProvider).getLogs();
   }
 

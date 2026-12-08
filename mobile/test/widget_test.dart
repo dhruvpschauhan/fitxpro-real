@@ -1,12 +1,17 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:fitxpro_member/core/config/api_config.dart';
+import 'package:fitxpro_member/core/network/api_client.dart';
 import 'package:fitxpro_member/core/storage/token_storage.dart';
 import 'package:fitxpro_member/core/theme/app_theme.dart';
 import 'package:fitxpro_member/features/auth/data/auth_repository.dart';
 import 'package:fitxpro_member/features/auth/presentation/login_screen.dart';
+import 'package:fitxpro_member/features/auth/providers/auth_provider.dart';
+import 'package:fitxpro_member/features/body_metrics/data/metrics_repository.dart';
 import 'package:fitxpro_member/features/nutrition/data/food_database.dart';
 import 'package:fitxpro_member/features/nutrition/data/nutrition_models.dart';
+import 'package:fitxpro_member/features/nutrition/data/nutrition_repository.dart';
+import 'package:fitxpro_member/features/nutrition/providers/nutrition_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +34,12 @@ class _FakeTokenStorage extends TokenStorage {
   Future<void> clear() async {
     saved = null;
   }
+
+  @override
+  Future<StoredSession?> readSession() async => saved;
+
+  @override
+  Future<String?> readToken() async => saved?.token;
 }
 
 void main() {
@@ -142,6 +153,142 @@ void main() {
         ApiConfig.normalizeBaseUrl('fitxpro-real-backend.onrender.com/'),
         'https://fitxpro-real-backend.onrender.com/api/v1',
       );
+    });
+  });
+
+  group('Session Persistence & Re-login', () {
+    test('BodyMetricEntry parses both numeric and string weights', () {
+      final numEntry = BodyMetricEntry.fromJson({
+        'id': '1',
+        'log_date': '2026-12-08',
+        'body_weight_kg': 72.5,
+      });
+      final strEntry = BodyMetricEntry.fromJson({
+        'id': '2',
+        'log_date': '2026-12-08',
+        'body_weight_kg': '73.2',
+      });
+      expect(numEntry.bodyWeightKg, 72.5);
+      expect(strEntry.bodyWeightKg, 73.2);
+    });
+
+    test('NutritionNotifier & BodyMetricsNotifier refetch on re-login', () async {
+      final memberToken = _makeJwt({'sub': 'Dhruv', 'role': 'member'});
+      final fakeStorage = _FakeTokenStorage();
+      final serverFoods = <Map<String, dynamic>>[];
+      final serverMetrics = <Map<String, dynamic>>[
+        {'id': 'm1', 'log_date': '2026-12-08', 'body_weight_kg': 70.5},
+      ];
+
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              if (options.path == '/auth/login') {
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: {'access_token': memberToken, 'token_type': 'bearer'},
+                  ),
+                );
+              } else if (options.path == '/user/fitness-profile') {
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: {'goal_type': 'maintenance'},
+                  ),
+                );
+              } else if (options.path == '/user/nutrition-log/today' &&
+                  options.method == 'GET') {
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: {
+                      'id': 'n1',
+                      'log_date': '2026-12-08',
+                      'logged_food': List<Map<String, dynamic>>.from(serverFoods),
+                      'water_glasses': 3,
+                    },
+                  ),
+                );
+              } else if (options.path == '/user/nutrition-log/today' &&
+                  options.method == 'PUT') {
+                final body = options.data as Map<String, dynamic>;
+                serverFoods
+                  ..clear()
+                  ..addAll((body['logged_food'] as List).cast<Map<String, dynamic>>());
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: {
+                      'id': 'n1',
+                      'log_date': '2026-12-08',
+                      'logged_food': List<Map<String, dynamic>>.from(serverFoods),
+                      'water_glasses': body['water_glasses'],
+                    },
+                  ),
+                );
+              } else if (options.path == '/admin/finances/body-metrics') {
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: List<Map<String, dynamic>>.from(serverMetrics),
+                  ),
+                );
+              } else {
+                handler.resolve(
+                  Response(requestOptions: options, statusCode: 200, data: {}),
+                );
+              }
+            },
+          ),
+        );
+
+      final container = ProviderContainer(
+        overrides: [
+          tokenStorageProvider.overrideWithValue(fakeStorage),
+          dioProvider.overrideWithValue(dio),
+          nutritionRepositoryProvider.overrideWithValue(NutritionRepository(dio)),
+          metricsRepositoryProvider.overrideWithValue(MetricsRepository(dio)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Login 1
+      await container.read(authProvider.notifier).login('Dhruv', 'pass');
+      await container.read(nutritionProvider.future);
+      final metrics1 = await container.read(bodyMetricsProvider.future);
+      expect(metrics1.length, 1);
+
+      // Log a food item -> saved immediately to server
+      final roti = FoodDatabase.items.firstWhere(
+        (f) => f.name == 'Roti / Chapati (1 medium)',
+      );
+      await container.read(nutritionProvider.notifier).addFoods([
+        LoggedFoodEntry(food: roti, meal: 'LUNCH', qty: 2),
+      ]);
+      expect(serverFoods.length, 1);
+
+      // Logout -> clears state
+      await container.read(authProvider.notifier).logout();
+      final clearedNut = await container.read(nutritionProvider.future);
+      final clearedMetrics = await container.read(bodyMetricsProvider.future);
+      expect(clearedNut.loggedFood, isEmpty);
+      expect(clearedMetrics, isEmpty);
+
+      // Login 2 -> refetches Dhruv's saved food and weight metrics
+      await container.read(authProvider.notifier).login('Dhruv', 'pass');
+      final restoredNut = await container.read(nutritionProvider.future);
+      final restoredMetrics = await container.read(bodyMetricsProvider.future);
+      expect(restoredNut.loggedFood.length, 1);
+      expect(restoredNut.loggedFood.first.food.name, 'Roti / Chapati (1 medium)');
+      expect(restoredMetrics.length, 1);
+      expect(restoredMetrics.first.bodyWeightKg, 70.5);
     });
   });
 

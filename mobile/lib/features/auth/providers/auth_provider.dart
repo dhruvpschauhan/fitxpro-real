@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
+import '../../../shared/widgets/main_shell.dart';
 import '../data/auth_repository.dart';
 
 class AuthState {
@@ -70,6 +71,7 @@ class AuthNotifier extends Notifier<AuthState> {
         username: session.username,
         role: session.role,
       );
+      ref.invalidate(selectedTabProvider);
       return true;
     } on MemberOnlyAccessException catch (e) {
       state = state.copyWith(
@@ -91,6 +93,7 @@ class AuthNotifier extends Notifier<AuthState> {
   Future<void> logout() async {
     await ref.read(authRepositoryProvider).logout();
     state = const AuthState(isInitialized: true, isAuthenticated: false);
+    ref.invalidate(selectedTabProvider);
   }
 }
 

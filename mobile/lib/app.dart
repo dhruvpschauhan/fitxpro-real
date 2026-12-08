@@ -37,7 +37,12 @@ class _FitXProMemberAppState extends ConsumerState<FitXProMemberApp> {
       theme: AppTheme.dark,
       home: !auth.isInitialized
           ? const _SplashScreen()
-          : (auth.isAuthenticated ? const MainShell() : const LoginScreen()),
+          : (auth.isAuthenticated
+              ? KeyedSubtree(
+                  key: ValueKey(auth.username ?? 'member'),
+                  child: const MainShell(),
+                )
+              : const LoginScreen()),
     );
   }
 }

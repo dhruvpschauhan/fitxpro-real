@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../data/workout_models.dart';
 import '../data/workout_repository.dart';
 
@@ -14,7 +15,17 @@ class WorkoutOverviewState {
 
 class WorkoutOverviewNotifier extends AsyncNotifier<WorkoutOverviewState> {
   @override
-  Future<WorkoutOverviewState> build() async => _load();
+  Future<WorkoutOverviewState> build() async {
+    final username = ref.watch(
+      authProvider.select((s) => s.isAuthenticated ? s.username : null),
+    );
+    if (username == null) {
+      return const WorkoutOverviewState(
+        today: TodayWorkoutModel(status: 'no_program'),
+      );
+    }
+    return _load();
+  }
 
   Future<WorkoutOverviewState> _load() async {
     final repo = ref.read(workoutRepositoryProvider);
@@ -46,6 +57,10 @@ final workoutOverviewProvider =
 
 final workoutCatalogProvider =
     FutureProvider<List<WorkoutProgramSummaryModel>>((ref) async {
+  final username = ref.watch(
+    authProvider.select((s) => s.isAuthenticated ? s.username : null),
+  );
+  if (username == null) return [];
   return ref.read(workoutRepositoryProvider).getPrograms();
 });
 
@@ -57,6 +72,10 @@ final programDetailProvider =
 class StrengthLogsNotifier extends AsyncNotifier<List<StrengthLogEntry>> {
   @override
   Future<List<StrengthLogEntry>> build() async {
+    final username = ref.watch(
+      authProvider.select((s) => s.isAuthenticated ? s.username : null),
+    );
+    if (username == null) return [];
     return ref.read(workoutRepositoryProvider).getStrengthLogs();
   }
 

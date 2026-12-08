@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/network/api_client.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../body_metrics/data/metrics_repository.dart';
 import '../data/nutrition_models.dart';
 import '../data/nutrition_repository.dart';
@@ -47,27 +49,23 @@ class NutritionState {
 }
 
 class NutritionNotifier extends AsyncNotifier<NutritionState> {
-  Timer? _syncTimer;
-
   @override
   Future<NutritionState> build() async {
-    ref.onDispose(() => _syncTimer?.cancel());
+    final username = ref.watch(
+      authProvider.select((s) => s.isAuthenticated ? s.username : null),
+    );
+    if (username == null) {
+      return const NutritionState();
+    }
     return _fetchAll();
   }
 
   Future<NutritionState> _fetchAll() async {
     final repo = ref.read(nutritionRepositoryProvider);
-    final results = await Future.wait([
-      repo.getFitnessProfile().catchError((_) => const FitnessProfileModel()),
-      repo.getTodayLog().catchError(
-            (_) => const NutritionLogTodayModel(
-              id: '',
-              logDate: '',
-              loggedFood: [],
-              waterGlasses: 0,
-            ),
-          ),
-    ]);
+    final fpFuture =
+        repo.getFitnessProfile().catchError((_) => const FitnessProfileModel());
+    final logFuture = repo.getTodayLog();
+    final results = await Future.wait([fpFuture, logFuture]);
     final fp = results[0] as FitnessProfileModel;
     final log = results[1] as NutritionLogTodayModel;
     return NutritionState(
@@ -82,28 +80,28 @@ class NutritionNotifier extends AsyncNotifier<NutritionState> {
     state = await AsyncValue.guard(_fetchAll);
   }
 
-  void addFoods(List<LoggedFoodEntry> entries) {
+  Future<void> addFoods(List<LoggedFoodEntry> entries) async {
     final cur = state.value;
     if (cur == null || entries.isEmpty) return;
     final updated = [...cur.loggedFood, ...entries];
     state = AsyncData(cur.copyWith(loggedFood: updated, clearSyncError: true));
-    _scheduleSync();
+    await _syncNow();
   }
 
-  void removeFoodAt(int index) {
+  Future<void> removeFoodAt(int index) async {
     final cur = state.value;
     if (cur == null || index < 0 || index >= cur.loggedFood.length) return;
     final updated = [...cur.loggedFood]..removeAt(index);
     state = AsyncData(cur.copyWith(loggedFood: updated, clearSyncError: true));
-    _scheduleSync();
+    await _syncNow();
   }
 
-  void setWaterGlasses(int value) {
+  Future<void> setWaterGlasses(int value) async {
     final cur = state.value;
     if (cur == null) return;
     final clamped = value.clamp(0, 8);
     state = AsyncData(cur.copyWith(waterGlasses: clamped, clearSyncError: true));
-    _scheduleSync();
+    await _syncNow();
   }
 
   Future<void> saveProfile(FitnessProfileModel profile) async {
@@ -113,31 +111,36 @@ class NutritionNotifier extends AsyncNotifier<NutritionState> {
     state = AsyncData(cur.copyWith(profile: saved));
   }
 
-  void _scheduleSync() {
-    _syncTimer?.cancel();
-    _syncTimer = Timer(const Duration(milliseconds: 600), _syncNow);
-  }
-
   Future<void> _syncNow() async {
     final cur = state.value;
     if (cur == null) return;
     state = AsyncData(cur.copyWith(isSyncing: true, clearSyncError: true));
     try {
-      await ref.read(nutritionRepositoryProvider).updateTodayLog(
+      final saved = await ref.read(nutritionRepositoryProvider).updateTodayLog(
             loggedFood: cur.loggedFood,
             waterGlasses: cur.waterGlasses,
           );
       final latest = state.value;
       if (latest != null) {
-        state = AsyncData(latest.copyWith(isSyncing: false));
+        state = AsyncData(
+          latest.copyWith(
+            loggedFood: saved.loggedFood,
+            waterGlasses: saved.waterGlasses,
+            isSyncing: false,
+            clearSyncError: true,
+          ),
+        );
       }
-    } catch (_) {
+    } catch (e) {
       final latest = state.value;
       if (latest != null) {
         state = AsyncData(
           latest.copyWith(
             isSyncing: false,
-            syncError: 'Cloud sync failed. Pull to retry.',
+            syncError: extractApiError(
+              e,
+              fallback: 'Cloud sync failed. Check connection and try again.',
+            ),
           ),
         );
       }

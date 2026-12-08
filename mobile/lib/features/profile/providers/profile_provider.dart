@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../data/profile_repository.dart';
 
 class ProfilePageData {
@@ -15,7 +16,25 @@ class ProfilePageData {
 
 class ProfileDataNotifier extends AsyncNotifier<ProfilePageData> {
   @override
-  Future<ProfilePageData> build() async => _load();
+  Future<ProfilePageData> build() async {
+    final username = ref.watch(
+      authProvider.select((s) => s.isAuthenticated ? s.username : null),
+    );
+    if (username == null) {
+      return const ProfilePageData(
+        profile: MemberProfileModel(
+          id: '',
+          username: '',
+          fullName: '',
+          email: '',
+          role: 'member',
+          isActive: false,
+        ),
+        announcements: [],
+      );
+    }
+    return _load();
+  }
 
   Future<ProfilePageData> _load() async {
     final repo = ref.read(profileRepositoryProvider);
@@ -63,5 +82,9 @@ final profileDataProvider =
 );
 
 final announcementsProvider = FutureProvider<List<AnnouncementModel>>((ref) async {
+  final username = ref.watch(
+    authProvider.select((s) => s.isAuthenticated ? s.username : null),
+  );
+  if (username == null) return [];
   return ref.read(profileRepositoryProvider).getAnnouncements();
 });
